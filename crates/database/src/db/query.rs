@@ -419,8 +419,9 @@ impl<'c> Query<'c> {
 
     /// Run the query once more, on a new connection, when the connection is lost while it runs.
     ///
-    /// Use it only for a query that's safe to run twice, because the server may have run the first
-    /// attempt before the connection broke. Queries in a transaction and cursors never run twice.
+    /// Reads such as `select` and `scalar` already run once more. Use it for a write only when it's
+    /// safe to run twice, because the server may have run the first attempt before the connection
+    /// broke. Queries in a transaction and cursors never run twice.
     pub fn retry_on_lost_connection(mut self) -> Self {
         if let QueryState::Ready(ready) = &mut self.0 {
             ready.replay = true;
@@ -1024,7 +1025,7 @@ async fn run_query(mut ready: ReadyQuery<'_>, op: QueryOp) -> Result<QueryOutput
     let result = match (result, pooled) {
         (Err(error), Some(connection)) if super::is_lost_connection(&error) => {
             connection.disconnect();
-            if !ready.replay {
+            if !(ready.replay || read) {
                 return Err(error);
             }
             let (mut session, _) = Source::Connection(connection)

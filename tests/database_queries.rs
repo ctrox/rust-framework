@@ -670,7 +670,7 @@ fn observers_can_reenter_hook_registration_without_holding_framework_locks() -> 
 #[cfg(feature = "database-postgres")]
 #[tokio::test]
 #[ignore = "requires LARAVEL_TEST_POSTGRES_URL pointing to a disposable database"]
-async fn postgres_replays_only_opted_in_queries_and_literals_ignore_string_escape_mode() -> laravel::Result<()> {
+async fn postgres_replays_reads_and_opted_in_writes_and_literals_ignore_string_escape_mode() -> laravel::Result<()> {
     let mut config = ConnectionConfig::new(std::env::var("LARAVEL_TEST_POSTGRES_URL")?)
         .initialize("SET standard_conforming_strings = off")
         .initialize("SET TIME ZONE 'Asia/Tokyo'");
@@ -689,7 +689,7 @@ async fn postgres_replays_only_opted_in_queries_and_literals_ignore_string_escap
         .await?;
     let error = connection
         .query("SELECT laravel_disconnect_once()")
-        .scalar::<i64>()
+        .statement()
         .await
         .unwrap_err();
     assert!(db::is_lost_connection(&error));
@@ -708,10 +708,25 @@ async fn postgres_replays_only_opted_in_queries_and_literals_ignore_string_escap
         connection
             .query("SELECT laravel_disconnect_once() + $1")
             .bind(7_i64)
-            .retry_on_lost_connection()
             .scalar::<i64>()
             .await?,
         Some(9)
+    );
+    connection
+        .query("ALTER SEQUENCE laravel_disconnect_sequence RESTART WITH 1")
+        .statement()
+        .await?;
+    connection
+        .query("SELECT laravel_disconnect_once()")
+        .retry_on_lost_connection()
+        .statement()
+        .await?;
+    assert_eq!(
+        connection
+            .query("SELECT last_value FROM laravel_disconnect_sequence")
+            .scalar::<i64>()
+            .await?,
+        Some(2)
     );
     assert_eq!(
         connection.query("SHOW TimeZone").scalar::<String>().await?.as_deref(),
